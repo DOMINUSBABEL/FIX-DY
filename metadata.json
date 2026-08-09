@@ -1,0 +1,6 @@
+{
+  "name": "DressYourself",
+  "description": "Your ultimate automated wardrobe coordinator and local store shopping companion with on-device vision, weather-based suggestions, and real-time order tracking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

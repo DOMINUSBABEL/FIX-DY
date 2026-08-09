@@ -1,0 +1,2 @@
+-keep class com.example.MainActivity { *; }
+-keepclassmembers class com.example.MainActivity { *; }
