@@ -5231,11 +5231,36 @@ window.onboardingData = {
     skinTone: '#FDE4C8'
 };
 
-window.handleGoogleSignIn = function() {
-    showToast("Autenticando con Google (Firebase JS SDK)...");
+window.handleGoogleSignIn = function(evt) {
+    if (evt && evt.preventDefault) evt.preventDefault();
+    showToast("Autenticando con Google...", "info");
+    if (!window.onboardingData) window.onboardingData = {};
+    if (!window.onboardingData.name) window.onboardingData.name = "Usuario Google";
+    const profileNameInput = document.getElementById('ob-profile-name');
+    if (profileNameInput && !profileNameInput.value) {
+        profileNameInput.value = "Usuario Google";
+    }
     setTimeout(() => {
         window.nextOnboardingStep(2);
-    }, 1000);
+    }, 400);
+};
+
+window.handleEmailSignIn = function(evt) {
+    if (evt && evt.preventDefault) evt.preventDefault();
+    const emailForm = document.getElementById('email-signin-form');
+    const emailInput = emailForm ? emailForm.querySelector('input[type="email"]') : null;
+    const emailVal = emailInput ? emailInput.value.trim() : '';
+    if (!window.onboardingData) window.onboardingData = {};
+    window.onboardingData.email = emailVal;
+    const nameFromEmail = emailVal ? emailVal.split('@')[0] : 'Usuario';
+    const formattedName = nameFromEmail.charAt(0).toUpperCase() + nameFromEmail.slice(1);
+    window.onboardingData.name = formattedName;
+    const profileNameInput = document.getElementById('ob-profile-name');
+    if (profileNameInput && !profileNameInput.value) {
+        profileNameInput.value = formattedName;
+    }
+    showToast(`Sesión iniciada como ${formattedName}`, "success");
+    window.nextOnboardingStep(2);
 };
 
 window.detectLocationOB = function() {
@@ -5244,15 +5269,18 @@ window.detectLocationOB = function() {
 };
 
 window.checkStep3 = function() {
-    const name = document.getElementById('ob-profile-name').value.trim();
-    const city = document.getElementById('ob-profile-city').value.trim();
+    const nameEl = document.getElementById('ob-profile-name');
+    const cityEl = document.getElementById('ob-profile-city');
+    const name = nameEl ? nameEl.value.trim() : '';
+    const city = cityEl ? cityEl.value.trim() : '';
     const btn = document.getElementById('btn-onboarding-next-3');
     if (name && city) {
-        btn.disabled = false;
+        if (btn) btn.disabled = false;
+        if (!window.onboardingData) window.onboardingData = {};
         window.onboardingData.name = name;
         window.onboardingData.city = city;
     } else {
-        btn.disabled = true;
+        if (btn) btn.disabled = true;
     }
 };
 
@@ -5266,8 +5294,10 @@ window.selectSkinTone = function(el, color) {
 
 window.nextOnboardingStep = function(stepNum) {
     const activeStep = document.querySelector('.onboarding-step.active');
-    if (activeStep && (activeStep.id === 'ostep-welcome' || activeStep.id === 'ostep-1' || stepNum === 1)) {
-        const nameEl = document.getElementById('onboarding-user-name') || document.getElementById('ob-profile-name');
+    
+    // Validate profile name if on step 3 advancing to step 4
+    if (activeStep && activeStep.id === 'ostep-3' && stepNum >= 4) {
+        const nameEl = document.getElementById('ob-profile-name');
         const nameVal = nameEl ? nameEl.value.trim() : '';
         if (!nameVal) {
             if (typeof showToast === 'function') {
@@ -5283,24 +5313,10 @@ window.nextOnboardingStep = function(stepNum) {
         step.classList.remove('active');
     });
     
-    const stepMap = {
-        0: 'ostep-welcome',
-        1: 'ostep-style',
-        2: 'ostep-color',
-        3: 'ostep-brand'
-    };
-
-    let stepId = stepMap[stepNum] || ('ostep-' + stepNum);
-    
-    let targetStep = document.getElementById(stepId);
-    if (!targetStep && stepNum === 1) {
-        targetStep = document.getElementById('ostep-style') || document.getElementById('ostep-2');
-    } else if (!targetStep && stepNum === 2) {
-        targetStep = document.getElementById('ostep-color') || document.getElementById('ostep-3');
-    } else if (!targetStep && stepNum === 3) {
-        targetStep = document.getElementById('ostep-brand') || document.getElementById('ostep-4');
+    const targetStep = document.getElementById('ostep-' + stepNum);
+    if (targetStep) {
+        targetStep.classList.add('active');
     }
-    if (targetStep) targetStep.classList.add('active');
 };
 
 window.selectOnboardingOption = function(arg1, arg2, arg3) {
