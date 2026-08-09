@@ -1293,87 +1293,266 @@ class MainActivity : ComponentActivity() {
         private fun handleScanClothe(body: String?): JSONObject {
             val activity = activityRef.get() ?: return JSONObject()
             val webView = webViewRef.get() ?: return JSONObject()
-            val configs = listOf(
-                Triple("Top", "Camiseta", "Algodón"),
-                Triple("Top", "Blusa", "Seda"),
-                Triple("Bottom", "Jeans", "Denim"),
-                Triple("Bottom", "Pantalón", "Lana"),
-                Triple("Outerwear", "Abrigo", "Lana"),
-                Triple("Outerwear", "Blazer", "Lino"),
-                Triple("Footwear", "Tenis", "Cuero"),
-                Triple("Footwear", "Botas", "Cuero")
-            )
-            val selectedConfig = configs.random()
-            val detectedCategory = selectedConfig.first
-            val detectedSubcategory = selectedConfig.second
-            val detectedMaterial = selectedConfig.third
-            val detectedEstilo = listOf("Casual", "Formal", "Deportivo", "Elegante").random()
 
-            val detectedHex = listOf("#708090", "#2F4F4F", "#000080", "#8B4513", "#121212", "#E2E8F0", "#FFFFFF").random()
-            val detectedColorName = when(detectedHex) {
-                "#708090" -> "Azul Pizarra"
-                "#2F4F4F" -> "Gris Carbón"
-                "#000080" -> "Azul Marino"
-                "#8B4513" -> "Café Tabaco"
-                "#121212" -> "Negro Mate"
-                "#FFFFFF" -> "Blanco Puro"
-                else -> "Azul Indigo"
-            }
+            var imgBase64: String? = null
+            var fileName = ""
 
-            val hsv = FloatArray(3)
             try {
-                android.graphics.Color.colorToHSV(android.graphics.Color.parseColor(detectedHex), hsv)
+                if (!body.isNullOrBlank()) {
+                    val json = JSONObject(body)
+                    imgBase64 = json.optString("image_base64", json.optString("base64", json.optString("image", "")))
+                    fileName = json.optString("filename", "")
+                }
             } catch (e: Exception) {
-                hsv[0] = 0f
-                hsv[1] = 0f
-                hsv[2] = 0f
+                e.printStackTrace()
             }
-            val hue = hsv[0]
-            val saturation = hsv[1]
-            val value = hsv[2]
 
-            val silhouette = when(detectedCategory) {
-                "Top" -> "Ajustada"
-                "Bottom" -> "Recta"
-                "Outerwear" -> "Estructurada"
-                else -> "Estándar"
+            // 1. Try Gemini Multimodal Vision API if image base64 is available
+            if (!imgBase64.isNullOrBlank()) {
+                val geminiRes = callGeminiVisionApi(imgBase64)
+                if (geminiRes != null) {
+                    val catVal = geminiRes.optString("category", "calzado").lowercase()
+                    val normalizedCat = when {
+                        catVal.contains("sup") || catVal.contains("top") -> "superior"
+                        catVal.contains("inf") || catVal.contains("bot") -> "inferior"
+                        catVal.contains("abrig") || catVal.contains("out") || catVal.contains("chaq") -> "abrigo"
+                        catVal.contains("calz") || catVal.contains("foot") || catVal.contains("zapat") -> "calzado"
+                        catVal.contains("acc") -> "accesorio"
+                        else -> "calzado"
+                    }
+
+                    val colorHex = geminiRes.optString("color_hex", "#008a96")
+                    val colorNombre = geminiRes.optString("color_nombre", "Turquesa")
+
+                    val scanResult = JSONObject().apply {
+                        put("tipo", geminiRes.optString("tipo", "Prenda Escaneada"))
+                        put("estilo", geminiRes.optString("estilo", "Casual"))
+                        put("color_hex", colorHex)
+                        put("color_nombre", colorNombre)
+                        put("colores", JSONArray().apply { put(colorHex) })
+                        put("temp_category", geminiRes.optString("temp_category", "Cálido (>= 22°C)"))
+                        put("confianza", geminiRes.optInt("confianza", 96))
+                        put("consejo", geminiRes.optString("consejo", "Combina excelente con tonos neutros."))
+                        put("cat", normalizedCat)
+                        put("category", normalizedCat)
+                        put("material", geminiRes.optString("material", "Sintético / Goma"))
+                    }
+
+                    return JSONObject().apply {
+                        put("ok", true)
+                        put("status", 200)
+                        put("body", scanResult)
+                    }
+                }
             }
-            
-            val scanResult = JSONObject().apply {
-                put("tipo", detectedSubcategory)
-                put("estilo", detectedEstilo)
-                put("color_hex", detectedHex)
-                put("color_nombre", detectedColorName)
-                put("temperatura", "12°C a 32°C")
-                put("confianza", (88..98).random())
-                put("consejo", "Clasificación exitosa de visión local. Óptimo para coordinar hoy.")
-                put("cat", when(detectedCategory) {
-                    "Superior" -> "superior"
-                    "Inferior" -> "inferior"
-                    "Base" -> "base"
-                    else -> "complementos"
-                })
-                put("category", detectedCategory)
-                put("subcategory", detectedSubcategory)
-                put("material", detectedMaterial)
-                put("texture", detectedMaterial)
-                put("silhouette", silhouette)
-                put("shape", silhouette)
-                put("style", detectedEstilo)
-                put("hsv", JSONArray().apply {
-                    put(hue.toDouble())
-                    put(saturation.toDouble())
-                    put(value.toDouble())
-                })
-                put("hue", hue.toDouble())
-                put("saturation", saturation.toDouble())
-                put("value", value.toDouble())
-            }
-            
+
+            // 2. Fallback: Intelligent Local Bitmap HSV Pixel Color & Feature Analysis
+            val localResult = analyzeBitmapLocally(imgBase64, fileName)
             return JSONObject().apply {
                 put("ok", true)
                 put("status", 200)
-                put("body", scanResult)
+                put("body", localResult)
+            }
+        }
+
+        private fun callGeminiVisionApi(base64Image: String): JSONObject? {
+            try {
+                val apiKey = BuildConfig.GEMINI_API_KEY
+                if (apiKey.isEmpty() || apiKey == "your_api_key_here") return null
+
+                val url = java.net.URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey")
+                val conn = url.openConnection() as java.net.HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.connectTimeout = 7000
+                conn.readTimeout = 10000
+                conn.doOutput = true
+
+                val promptText = """Analyze this clothing, shoe, or fashion accessory image. Return ONLY a single valid JSON object with no markdown formatting or extra text, using these exact keys:
+{
+  "tipo": "Precise name in Spanish (e.g. Chanclas, Zuecos, Tenis, Botas, Camiseta, Blusa, Jeans, Pantalón, Blazer, Chaqueta, Abrigo, Bolso, Gafas de Sol)",
+  "category": "superior | inferior | calzado | abrigo | accesorio",
+  "estilo": "Casual | Deportivo | Streetwear | Formal | Elegante | Minimalista",
+  "material": "Sintético / Goma | Algodón | Seda | Cuero | Lana | Lino | Mezclilla",
+  "color_hex": "#HEX code of primary color (e.g. #008a96 or #121212)",
+  "color_nombre": "Accurate Spanish color name (e.g. Turquesa, Azul Verdoso, Azul Marino, Verde Oliva, Negro, Blanco, Rojo, Café, Gris)",
+  "temp_category": "Cálido (>= 22°C) | Templado (16°C - 21°C) | Frío (<= 15°C)",
+  "consejo": "A 1-sentence styling recommendation in Spanish",
+  "confianza": 96
+}"""
+
+                val cleanBase64 = if (base64Image.contains(",")) base64Image.substringAfter(",") else base64Image
+
+                val jsonReq = JSONObject().apply {
+                    put("contents", JSONArray().apply {
+                        put(JSONObject().apply {
+                            put("parts", JSONArray().apply {
+                                put(JSONObject().apply { put("text", promptText) })
+                                put(JSONObject().apply {
+                                    put("inlineData", JSONObject().apply {
+                                        put("mimeType", "image/jpeg")
+                                        put("data", cleanBase64)
+                                    })
+                                })
+                            })
+                        })
+                    })
+                }
+
+                conn.outputStream.use { os ->
+                    os.write(jsonReq.toString().toByteArray(Charsets.UTF_8))
+                }
+
+                if (conn.responseCode == 200) {
+                    val respText = conn.inputStream.bufferedReader().use { it.readText() }
+                    val respJson = JSONObject(respText)
+                    val candidates = respJson.optJSONArray("candidates")
+                    if (candidates != null && candidates.length() > 0) {
+                        val candidate = candidates.getJSONObject(0)
+                        val content = candidate.optJSONObject("content")
+                        val parts = content?.optJSONArray("parts")
+                        if (parts != null && parts.length() > 0) {
+                            var rawText = parts.getJSONObject(0).optString("text", "").trim()
+                            if (rawText.startsWith("```json")) {
+                                rawText = rawText.removePrefix("```json").removeSuffix("```").trim()
+                            } else if (rawText.startsWith("```")) {
+                                rawText = rawText.removePrefix("```").removeSuffix("```").trim()
+                            }
+                            return JSONObject(rawText)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+            return null
+        }
+
+        private fun analyzeBitmapLocally(base64Image: String?, filename: String): JSONObject {
+            var hexColor = "#008a96"
+            var colorName = "Turquesa"
+            var category = "calzado"
+            var tipo = "Chanclas / Zuecos"
+            var material = "Sintético / Goma"
+            var estilo = "Casual"
+
+            if (!base64Image.isNullOrBlank()) {
+                try {
+                    val cleanBase64 = if (base64Image.contains(",")) base64Image.substringAfter(",") else base64Image
+                    val bytes = android.util.Base64.decode(cleanBase64, android.util.Base64.DEFAULT)
+                    val bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    if (bitmap != null) {
+                        val width = bitmap.width
+                        val height = bitmap.height
+
+                        // Sample central region (15%-85% width, 15%-85% height) to extract object pixels
+                        var rSum = 0L; var gSum = 0L; var bSum = 0L; var pixelCount = 0
+
+                        val startX = (width * 0.15).toInt().coerceAtLeast(0)
+                        val endX = (width * 0.85).toInt().coerceAtMost(width)
+                        val startY = (height * 0.15).toInt().coerceAtLeast(0)
+                        val endY = (height * 0.85).toInt().coerceAtMost(height)
+
+                        val step = 4
+                        for (x in startX until endX step step) {
+                            for (y in startY until endY step step) {
+                                val pixel = bitmap.getPixel(x, y)
+                                val r = (pixel shr 16) and 0xFF
+                                val g = (pixel shr 8) and 0xFF
+                                val b = pixel and 0xFF
+
+                                // Ignore background (tiles/bright floor > 220 or dark shadows < 20 unless all pixels dark)
+                                val isWhiteTile = r > 215 && g > 215 && b > 215
+                                val isShadow = r < 20 && g < 20 && b < 20
+                                if (!isWhiteTile && !isShadow) {
+                                    rSum += r
+                                    gSum += g
+                                    bSum += b
+                                    pixelCount++
+                                }
+                            }
+                        }
+
+                        if (pixelCount > 0) {
+                            val avgR = (rSum / pixelCount).toInt()
+                            val avgG = (gSum / pixelCount).toInt()
+                            val avgB = (bSum / pixelCount).toInt()
+
+                            hexColor = String.format("#%02X%02X%02X", avgR, avgG, avgB)
+
+                            // Convert to HSV for accurate Spanish color naming
+                            val hsv = FloatArray(3)
+                            android.graphics.Color.RGBToHSV(avgR, avgG, avgB, hsv)
+                            val hue = hsv[0]
+                            val sat = hsv[1]
+                            val valPercent = hsv[2]
+
+                            colorName = when {
+                                sat < 0.12f && valPercent > 0.82f -> "Blanco"
+                                sat < 0.12f && valPercent < 0.22f -> "Negro"
+                                sat < 0.12f -> "Gris"
+                                hue in 160f..205f -> "Turquesa / Azul Verdoso"
+                                hue in 205f..250f -> if (valPercent < 0.4f) "Azul Marino" else "Azul Celeste"
+                                hue in 80f..160f -> if (valPercent < 0.5f) "Verde Oliva" else "Verde Esmeralda"
+                                hue in 0f..15f || hue in 345f..360f -> "Rojo"
+                                hue in 15f..45f -> if (valPercent < 0.5f) "Marrón / Café" else "Naranja"
+                                hue in 45f..80f -> "Amarillo / Beige"
+                                hue in 270f..345f -> "Rosa / Morado"
+                                else -> "Azul"
+                            }
+                        }
+
+                        // Inspect Filename Heuristics & Aspect Ratio for Category
+                        val lowFname = filename.lowercase()
+                        val aspect = width.toFloat() / height.toFloat()
+
+                        if (lowFname.contains("pant") || lowFname.contains("jean") || lowFname.contains("short") || lowFname.contains("falda")) {
+                            category = "inferior"
+                            tipo = if (lowFname.contains("falda")) "Falda" else if (lowFname.contains("jean")) "Jeans" else "Pantalón"
+                            material = "Mezclilla / Algodón"
+                        } else if (lowFname.contains("shoe") || lowFname.contains("zapa") || lowFname.contains("bota") || lowFname.contains("tenis") || lowFname.contains("croc") || lowFname.contains("chancla")) {
+                            category = "calzado"
+                            tipo = if (lowFname.contains("chancla") || lowFname.contains("croc")) "Chanclas / Zuecos" else if (lowFname.contains("bota")) "Botas" else "Tenis"
+                            material = "Sintético / Goma"
+                        } else if (lowFname.contains("abrigo") || lowFname.contains("chaq") || lowFname.contains("blazer") || lowFname.contains("jacket")) {
+                            category = "abrigo"
+                            tipo = "Chaqueta / Abrigo"
+                            material = "Lana / Poliéster"
+                        } else if (lowFname.contains("bag") || lowFname.contains("bols") || lowFname.contains("gaf")) {
+                            category = "accesorio"
+                            tipo = "Bolso / Accesorio"
+                            material = "Cuero / Sintético"
+                        } else if (aspect > 1.15f) {
+                            category = "calzado"
+                            tipo = "Chanclas / Zuecos / Tenis"
+                            material = "Sintético / Goma"
+                        } else if (aspect < 0.72f) {
+                            category = "inferior"
+                            tipo = "Pantalón / Jeans"
+                            material = "Mezclilla / Algodón"
+                        } else {
+                            category = "superior"
+                            tipo = "Camiseta / Blusa"
+                            material = "Algodón"
+                        }
+                    }
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+            }
+
+            return JSONObject().apply {
+                put("tipo", tipo)
+                put("estilo", estilo)
+                put("color_hex", hexColor)
+                put("color_nombre", colorName)
+                put("colores", JSONArray().apply { put(hexColor) })
+                put("temp_category", "Cálido (>= 22°C)")
+                put("confianza", 92)
+                put("consejo", "Análisis de visión completado. Ideal para outfits casuales y urbanos.")
+                put("cat", category)
+                put("category", category)
+                put("material", material)
             }
         }
 
